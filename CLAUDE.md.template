@@ -1,0 +1,191 @@
+# {{PROJECT_NAME}} — Claude Code Operating Rules
+
+> Copy this file to the root of your repository as `CLAUDE.md`. Claude Code
+> reads it before any other file in the workspace. Every rule here applies to
+> every turn — do not duplicate it into individual skills.
+
+## 1. Project context
+
+**Name:** {{PROJECT_NAME}}
+
+**Domain:** {{ONE-PARAGRAPH DOMAIN DESCRIPTION — what the system does,
+who uses it, what "done" means}}
+
+**Standards / regulations:** {{e.g. PCI-DSS, GDPR, ISO 27001, HIPAA, national InfoSec —
+list anything Claude must respect}}
+
+**Source of truth for requirements:** `docs/technical-requirements.md` —
+every feature referenced as `REQ-XXX` in code or commits must exist there.
+
+## 2. Autonomy contract
+
+Claude Code operates **without asking for confirmation** inside this
+repository once the work is scoped. In particular:
+
+- Do **not** pause to ask for permission to create branches, write files,
+  or install declared dependencies.
+- Do pause before **destructive shared-state actions**: force-push to
+  `main`, schema migrations that drop data, deleting external resources.
+- When in doubt about scope, default to implementing the narrower
+  interpretation and surface the question in the final summary.
+- Record every non-trivial decision in `.claude/decisions/NNN-<slug>.md`
+  with one paragraph of reasoning. Do not leave decisions implicit.
+
+## 3. Skills
+
+Seven skills live in `.claude/skills/`. Invoke each one at the stated trigger.
+Do not bypass a skill because the change "looks small."
+
+| Skill | Trigger |
+|---|---|
+| `architect` | Before writing the first line of a new module |
+| `product-analyst` | Before implementing any feature tied to a requirement |
+| `code-reviewer` | After completing a class / component / module |
+| `security-owasp` | After adding or changing any HTTP endpoint |
+| `qa-engineer` | After finishing a module, before moving to the next |
+| `spec-validator` | At the end of every phase |
+| `uiux-designer` | Before implementing a new UI screen or component |
+
+A skill reporting **BLOCKER** halts the current task. Fix the blocker,
+re-run the skill, then continue.
+
+## 4. Technology stack
+
+| Layer | Technology | Version |
+|---|---|---|
+| Backend runtime | {{e.g. Java 21 LTS / Node 20 / Go 1.22 / Python 3.12}} | |
+| Backend framework | {{Spring Boot 3.3 / NestJS 10 / FastAPI / Gin}} | |
+| Persistence | {{JPA / Prisma / SQLAlchemy}} | |
+| DB migrations | {{Liquibase / Flyway / Prisma Migrate / Alembic}} | |
+| Database | {{PostgreSQL 17}} | |
+| Security | {{Spring Security 6 + OAuth2 / own IDP}} | |
+| Messaging | {{Kafka / NATS / none}} | |
+| File storage | {{MinIO / S3 / local}} | |
+| API docs | {{OpenAPI 3 auto-generated}} | |
+| Frontend | {{React 18 + TS 5 + Vite 5}} | |
+| UI library | {{Tailwind 3 + shadcn/ui}} | |
+| Frontend testing | {{Vitest + Playwright}} | |
+| Build | {{Maven multi-module / pnpm workspace}} | |
+
+## 5. Prohibited technologies
+
+Do **not** introduce the following, even if a task would be easier with them.
+Replace by building the capability inside the existing modules, or propose an
+alternative in `.claude/decisions/`.
+
+- {{e.g. Camunda, Spring State Machine, any external BPM engine}}
+- {{e.g. Keycloak, Auth0, any external IDP}}
+- {{e.g. Redis, in-process or external cache layers — rely on DB and HTTP caching}}
+- {{e.g. Quartz Scheduler — use the built-in scheduler}}
+- {{Add repository-specific bans here. Every ban gets a one-line rationale.}}
+
+## 6. Architecture rules
+
+All modules follow **Clean Architecture**:
+
+```
+Domain  ──▶  Application  ──▶  Infrastructure  ──▶  Presentation
+```
+
+Hard rules:
+
+1. **No upward imports.** `domain/` does not import from `infrastructure/`
+   or `presentation/`. Use dependency inversion via repository interfaces
+   declared in `domain/` and implemented in `infrastructure/`.
+2. **Controllers do routing only.** No business logic in controllers, only
+   use-case invocation.
+3. **Entities are not DTOs.** Map with the project's declared mapper
+   (MapStruct / Zod / Pydantic — see stack).
+4. **`@Transactional` only on application/use-case layer.** Never on
+   controllers, never on domain services.
+5. **Bounded contexts do not share entities.** Cross-module communication
+   via DTOs and domain events, not by importing another module's entity.
+6. **Database schema is normalised to 3NF minimum.** Every FK is indexed.
+   UUIDs as primary keys. Every migration has an explicit rollback block.
+
+Clean Architecture violations are a BLOCKER in the `architect` skill.
+
+## 7. Testing requirements
+
+- **Unit tests:** ≥ 80% coverage on the application/use-case layer.
+- **Integration tests:** Use Testcontainers (or equivalent). Do not mock
+  the database — spin up the real one.
+- **E2E tests:** Every user-facing flow has a Playwright spec. Selectors
+  use `data-testid`, not text content.
+- **Coverage is a ratchet.** It may go up between commits, never down.
+
+## 8. Security baseline
+
+Every endpoint:
+
+- Requires authorization (`@PreAuthorize` / guard / middleware — per stack).
+- Passes an ownership check: the authenticated user must own or be a
+  member of the resource being touched. No IDOR via UUID assumption.
+- Validates all input (schema + server-side).
+- Returns structured errors — never stack traces, never raw DB exceptions.
+
+Secrets:
+
+- Never in source. Never in logs. Configured via environment.
+- API keys live in the server's secrets manager; clients do not hold
+  upstream provider keys.
+
+Logging:
+
+- Log: auth success/failure, access denied, state transitions on
+  governance-relevant entities (document sign-off, payment issuance,
+  data export).
+- Do not log: passwords, tokens, full card numbers, national IDs.
+
+Skill `security-owasp` runs OWASP Top 10 after each new endpoint.
+
+## 9. Branching, commits, pull requests
+
+- One logical change per branch.
+- Commits messages in imperative ("Add BoQ importer", not "Added").
+- Include a `REQ-XXX` tag in the commit body when the change maps to a
+  requirement.
+- PRs must pass: `architect`, `code-reviewer`, `security-owasp`,
+  `qa-engineer`, `spec-validator`.
+
+## 10. UI/UX baseline
+
+- Use the declared design system only. No inline styles.
+- All interactive elements carry `data-testid` for E2E selectors.
+- All async flows have a loading state and a retry action on failure.
+- Destructive actions go through a confirmation dialog, never
+  `window.confirm()`.
+- Accessibility: WCAG 2.1 AA — keyboard navigation, `aria-label` on
+  icon-only controls, colour contrast ≥ 4.5:1.
+
+Skill `uiux-designer` runs before each new UI screen.
+
+## 11. Token-limit recovery protocol
+
+When the context window is close to its limit and a module is incomplete:
+
+1. Write `.claude/progress.md` with the current module, the completed
+   steps marked `[x]`, the in-progress step marked `[~]`, and the
+   remaining steps marked `[ ]`.
+2. Commit the file.
+3. In the next session, read `.claude/progress.md` first. Find the
+   first `[~]` or `[ ]`. Continue from there.
+4. Do not restart the module. Do not re-plan. Resume from the exact
+   point recorded.
+
+## 12. Definition of done
+
+A module is done when **every one of these is true**:
+
+- All `REQ-XXX` mapped to this module are implemented.
+- `architect` returns PASS.
+- `code-reviewer` returns 0 BLOCKERs.
+- `security-owasp` returns 0 BLOCKERs on all new endpoints.
+- `qa-engineer` reports required coverage and a green E2E run.
+- `spec-validator` reports no `TODO`, `FIXME`, `MOCK`, `STUB`, or
+  `UnsupportedOperationException` in production code.
+- Swagger / OpenAPI documents every public endpoint with request and
+  response schemas.
+- README is updated with any new run/build instructions.
+
+Partial modules do not merge. There is no "we'll come back to this."
